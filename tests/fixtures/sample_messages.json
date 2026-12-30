@@ -1,0 +1,88 @@
+{
+  "promo_one_click": {
+    "id": "msg_promo_001",
+    "threadId": "thr_promo_001",
+    "payload": {
+      "mimeType": "multipart/alternative",
+      "headers": [
+        {"name": "Subject", "value": "Flash Sale: 60% Off Today Only!"},
+        {"name": "From", "value": "Acme Deals <deals@promo.example.com>"},
+        {"name": "Date", "value": "Mon, 12 Oct 2026 09:15:00 +0000"},
+        {"name": "List-Id", "value": "<weekly-deals.promo.example.com>"},
+        {
+          "name": "List-Unsubscribe",
+          "value": "<https://promo.example.com/unsub?id=abc123>, <mailto:unsub@promo.example.com?subject=unsubscribe>"
+        },
+        {
+          "name": "List-Unsubscribe-Post",
+          "value": "List-Unsubscribe=One-Click"
+        }
+      ],
+      "parts": [
+        {
+          "mimeType": "text/plain",
+          "body": {
+            "data": "RG9uJ3QgbWlzcyBvdXIgYmlnZ2VzdCBzYWxlIG9mIHRoZSBzZWFzb24u"
+          }
+        },
+        {
+          "mimeType": "text/html",
+          "body": {
+            "data": "PGgxPkZsYXNoIFNhbGU8L2gxPjxwPkRvbid0IG1pc3Mgb3VyIHNhbGUuPC9wPg=="
+          }
+        }
+      ]
+    }
+  },
+  "html_only_receipt": {
+    "id": "msg_receipt_002",
+    "threadId": "thr_receipt_002",
+    "payload": {
+      "mimeType": "text/html",
+      "headers": [
+        {"name": "Subject", "value": "Your Order #4821 Receipt"},
+        {"name": "From", "value": "billing@shop.example.org"},
+        {"name": "Date", "value": "Tue, 13 Oct 2026 14:30:00 +0000"}
+      ],
+      "body": {
+        "data": "PGRpdj48cD5UaGFuayB5b3UgZm9yIHlvdXIgb3JkZXIgIzQ4MjEuPC9wPjxwPlRvdGFsOiAmIzM2OzQ5LjAwPC9wPjwvZGl2Pg=="
+      }
+    }
+  },
+  "laya_spam_response": {
+    "answers": {
+      "category": {"choice": "sales"},
+      "is_spam": {"noul": 0.91},
+      "is_phishing": {"noul": 0.04},
+      "urgency": {"score": 0},
+      "needs_reply": {"noul": 0.02},
+      "churn_risk": {"noul": 0.01},
+      "refund_requested": {"noul": 0.0}
+    },
+    "usage": {"latency_ms": 42.5}
+  },
+  "laya_clean_response": {
+    "answers": {
+      "category": {"choice": "billing"},
+      "is_spam": {"noul": 0.08},
+      "is_phishing": {"noul": 0.02},
+      "urgency": {"score": 1},
+      "needs_reply": {"noul": 0.15},
+      "churn_risk": {"noul": 0.03},
+      "refund_requested": {"noul": 0.01}
+    },
+    "usage": {"latency_ms": 38.2}
+  },
+  "laya_phish_response": {
+    "answers": {
+      "category": {"choice": "security"},
+      "is_spam": {"noul": 0.40},
+      "is_phishing": {"noul": 0.87},
+      "urgency": {"score": 2},
+      "needs_reply": {"noul": 0.12},
+      "churn_risk": {"noul": 0.0},
+      "refund_requested": {"noul": 0.0}
+    },
+    "usage": {"latency_ms": 41.0}
+  }
+}

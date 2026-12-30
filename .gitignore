@@ -1,0 +1,45 @@
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# Model weights and compiled binaries (reproducible via scripts/download_model.sh and ggmlc releases)
+models/
+*.gguf
+bin/laya
+
+# OAuth credentials, tokens, personal rules, and secrets (never commit)
+tokens/
+credentials.json
+client_secret*.json
+*token*.json
+.env
+.env.*
+*.pem
+*.key
+
+# Runtime logs and exported email messages
+logs/
+*.jsonl
+*.log
+*.eml
+export/
+
+# Editor, OS, and AI agent caches
+.DS_Store
+.idea/
+.vscode/
+.claude/
+.agents/
+.gemini/
+.hermes/
+.cursor/
+.omni*

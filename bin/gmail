@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Read-only Gmail CLI (JSON output, suitable for scripts and agents).
+
+Subcommands:
+  list     [--limit N] [--query Q]              Recent messages (default: inbox, newest first).
+  search   <query>     [--limit N]              Gmail search -> metadata list.
+  fetch    <message_id> [--max-body-chars N]    Full message: headers + plain-text body.
+  download <message_id> | --query Q --limit N   --output DIR
+                                                Save RFC822 .eml files (raw SMTP source).
+
+All output is JSON, one document per call, written to stdout.
+
+Usage examples:
+  bin/gmail list --limit 10
+  bin/gmail search "from:github.com newer_than:7d" --limit 5
+  bin/gmail fetch 18d1f2a3b4c5d6e7 --max-body-chars 4000
+  bin/gmail download 18d1f2a3b4c5d6e7 --output ./export/
+  bin/gmail download --query "from:notifications@example.com newer_than:30d" --limit 3 --output ./export/
+
+Run from the project root with your virtualenv activated, or via:
+  .venv/bin/python bin/gmail list
+"""
+
+from __future__ import annotations
+
+import argparse
+import email as emaillib
+import email.utils
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Make the `gmail_sorter` package importable when run from anywhere.
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_PROJECT_ROOT))
+
+from gmail_sorter.gmail import _service, fetch, fetch_raw, list_recent, search_message_ids  # noqa: E402
+
+
+def _json_default(obj):
+    if hasattr(obj, "__dict__"):
+        return obj.__dict__
+    return repr(obj)
+
+
+def _print(data) -> None:
+    json.dump(data, sys.stdout, default=_json_default, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    rows = list_recent(limit=args.limit, query=args.query)
+    _print(rows)
+    return 0
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    ids = search_message_ids(args.query, limit=args.limit)
+    rows = []
+    for mid in ids:
+        meta = _service().users().messages().get(
+            userId="me",
+            id=mid,
+            format="metadata",
+            metadataHeaders=["Subject", "From", "Date"],
+        ).execute()
+        hdrs = {h["name"].lower(): h["value"] for h in meta.get("payload", {}).get("headers", [])}
+        rows.append({
+            "id": mid,
+            "threadId": meta.get("threadId", ""),
+            "subject": hdrs.get("subject", ""),
+            "from": hdrs.get("from", ""),
+            "date": hdrs.get("date", ""),
+            "snippet": meta.get("snippet", ""),
+        })
+    _print(rows)
+    return 0
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    msg = fetch(args.message_id)
+    out = {
+        "id": msg.id,
+        "threadId": msg.thread_id,
+        "subject": msg.subject,
+        "from": msg.from_addr,
+        "from_name": msg.from_name,
+        "date": msg.date,
+        "list_id": msg.list_id,
+        "list_unsubscribe": msg.list_unsubscribe,
+        "body": (
+            msg.body_plain[: args.max_body_chars]
+            + ("…" if len(msg.body_plain) > args.max_body_chars else "")
+        ),
+    }
+    _print(out)
+    return 0
+
+
+_FILENAME_SAFE_RE = re.compile(r"[^A-Za-z0-9._@:-]+")
+
+
+def _slug(s: str, max_len: int = 60, keep_extra: str = "") -> str:
+    """Sanitize a string for use as a filename component."""
+    if keep_extra:
+        extra_class = "".join(re.escape(ch) for ch in keep_extra)
+        pattern = re.compile(rf"[^A-Za-z0-9._\-:{extra_class}]+")
+        cleaned = pattern.sub("_", s.strip())
+    else:
+        cleaned = _FILENAME_SAFE_RE.sub("_", s.strip())
+    cleaned = cleaned.strip("._-") or "untitled"
+    return cleaned[:max_len].rstrip("._-") or "untitled"
+
+
+def _filename_for(raw_bytes: bytes, message_id: str) -> str:
+    """Build `{YYYY-MM-DD}_{bare-from}_{subject-slug}.eml` from raw RFC822 bytes."""
+    msg = emaillib.message_from_bytes(raw_bytes)
+    date_hdr = msg.get("Date", "")
+    parsed = email.utils.parsedate_to_datetime(date_hdr) if date_hdr else None
+    if parsed is None:
+        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    else:
+        date_str = parsed.strftime("%Y-%m-%d")
+
+    from_hdr = msg.get("From", "")
+    _, from_addr = email.utils.parseaddr(from_hdr)
+    from_part = from_addr.lower() if from_addr else f"unknown-{message_id[:8]}"
+
+    subject = msg.get("Subject", "") or "untitled"
+    subject_slug = _slug(subject)
+
+    return f"{date_str}_{_slug(from_part, max_len=40, keep_extra='@')}_{subject_slug}.eml"
+
+
+def cmd_download(args: argparse.Namespace) -> int:
+    out_dir = Path(args.output).expanduser().resolve()
+    if not out_dir.is_dir():
+        sys.stderr.write(f"error: --output must be an existing directory: {out_dir}\n")
+        return 2
+
+    if args.message_id and args.query:
+        sys.stderr.write("error: pass either <message_id> or --query, not both\n")
+        return 2
+    if not args.message_id and not args.query:
+        sys.stderr.write("error: pass <message_id> or --query\n")
+        return 2
+
+    if args.message_id:
+        ids = [args.message_id]
+    else:
+        ids = search_message_ids(args.query, limit=args.limit)
+
+    written: list[dict] = []
+    seen_names: set[str] = set()
+    for mid in ids:
+        try:
+            raw = fetch_raw(mid)
+        except Exception as exc:
+            sys.stderr.write(f"WARN: fetch_raw {mid} failed: {exc}\n")
+            continue
+        name = _filename_for(raw, mid)
+        target = out_dir / name
+        if target.name in seen_names or target.exists():
+            stem = target.stem
+            n = 2
+            while True:
+                cand = out_dir / f"{stem}-{n}.eml"
+                if cand.name not in seen_names and not cand.exists():
+                    target = cand
+                    break
+                n += 1
+        target.write_bytes(raw)
+        try:
+            target.chmod(0o600)
+        except OSError:
+            pass
+        seen_names.add(target.name)
+        written.append({"id": mid, "path": str(target), "bytes": target.stat().st_size})
+
+    _print({"output_dir": str(out_dir), "count": len(written), "files": written})
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="gmail",
+        description="Read-only Gmail CLI (JSON output).",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_list = sub.add_parser("list", help="Recent messages in inbox (or matching a query).")
+    p_list.add_argument("--limit", type=int, default=20, help="Max messages (default 20, hard cap 500).")
+    p_list.add_argument("--query", default=None, help="Optional Gmail search query (e.g. 'is:unread').")
+    p_list.set_defaults(func=cmd_list)
+
+    p_search = sub.add_parser("search", help="Run a Gmail search query.")
+    p_search.add_argument("query", help="Gmail search syntax, e.g. 'from:github.com newer_than:7d'.")
+    p_search.add_argument("--limit", type=int, default=20, help="Max messages to return.")
+    p_search.set_defaults(func=cmd_search)
+
+    p_fetch = sub.add_parser("fetch", help="Full content of one message.")
+    p_fetch.add_argument("message_id", help="Gmail message ID (from list/search output).")
+    p_fetch.add_argument(
+        "--max-body-chars",
+        type=int,
+        default=4000,
+        dest="max_body_chars",
+        help="Cap body length (default 4000 chars).",
+    )
+    p_fetch.set_defaults(func=cmd_fetch)
+
+    p_dl = sub.add_parser("download", help="Download messages as raw RFC822 .eml files.")
+    p_dl.add_argument(
+        "message_id",
+        nargs="?",
+        default=None,
+        help="Single message ID. Omit when using --query.",
+    )
+    p_dl.add_argument(
+        "--query",
+        default=None,
+        help="Gmail search query for batch downloads (e.g. 'from:notifications@example.com').",
+    )
+    p_dl.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="Max messages when using --query (default 20).",
+    )
+    p_dl.add_argument(
+        "--output",
+        required=True,
+        help="Directory to write .eml files into (must exist).",
+    )
+    p_dl.set_defaults(func=cmd_download)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except Exception as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
